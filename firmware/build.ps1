@@ -1,20 +1,24 @@
-param([ValidateSet('175','185b')][string]$Board='175',
+param([ValidateSet('175','175c','185b')][string]$Board='175c',
       [ValidateSet(0,1,2)][int]$PanelVariant=0,
       [string]$CliPath='arduino-cli',[string]$ConfigFile='',
       [ValidateRange(1,32)][int]$Jobs=4)
 $ErrorActionPreference='Stop'
-if($Board -eq '175' -and $PanelVariant -ne 0){throw '1.75 has only panel 0.'}
+if($Board -in @('175','175c') -and $PanelVariant -ne 0){throw '1.75/1.75C have only panel 0.'}
 $taskRoot=$PSScriptRoot
 $taskBuild=Join-Path $taskRoot ".build/$Board"
 $taskSketch=Join-Path $taskBuild 'MotoNav'
 $taskOutput=Join-Path $taskBuild 'output'
 New-Item -ItemType Directory -Force $taskSketch,$taskOutput | Out-Null
-$taskSource=Join-Path $taskRoot "boards/$Board/MotoNav"
+$taskSourceBoard=if($Board -eq '175c'){'175'}else{$Board}
+$taskSource=Join-Path $taskRoot "boards/$taskSourceBoard/MotoNav"
 Get-ChildItem -LiteralPath $taskSource -File -Recurse | Where-Object Extension -in '.ino','.h','.cpp','.c' | ForEach-Object {
     $taskRelative=$_.FullName.Substring($taskSource.Length).TrimStart([char[]]'\/')
     $taskTarget=Join-Path $taskSketch $taskRelative
     New-Item -ItemType Directory -Force (Split-Path -Parent $taskTarget) | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $taskTarget -Force
+}
+if($Board -eq '175c') {
+    Copy-Item -LiteralPath (Join-Path $taskRoot 'boards/175c/partitions.csv') -Destination (Join-Path $taskSketch 'partitions.csv') -Force
 }
 if($Board -eq '185b'){
     $taskPin=Join-Path $taskSketch 'pin_config.h'
@@ -26,19 +30,27 @@ $taskArgs=@()
 if($ConfigFile){$taskArgs+=@('--config-file',$ConfigFile)}
 $taskHomePrefix=[Environment]::GetFolderPath('UserProfile').Replace('\','/')
 $taskPrefixMap="-ffile-prefix-map=$taskHomePrefix=/builder"
+$taskFlags=$taskPrefixMap
+$taskFqbn='esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,CDCOnBoot=cdc'
+if($Board -eq '175c') {
+    $taskFlags+=' -DMOTONAV_BOARD_175C=1'
+    $taskFqbn='esp32:esp32:esp32s3:FlashSize=32M,PartitionScheme=custom,PSRAM=opi,CDCOnBoot=cdc'
+}
 $taskArgs+=@('compile','--jobs',"$Jobs",'--libraries',(Join-Path $taskRoot 'libraries'),
     '--build-path',(Join-Path $taskBuild 'build'),
-    '--fqbn','esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,CDCOnBoot=cdc',
-    '--build-property',"compiler.c.extra_flags=$taskPrefixMap",
-    '--build-property',"compiler.cpp.extra_flags=$taskPrefixMap",
+    '--fqbn',$taskFqbn,
+    '--build-property',"compiler.c.extra_flags=$taskFlags",
+    '--build-property',"compiler.cpp.extra_flags=$taskFlags",
     '--output-dir',$taskOutput,$taskSketch)
-if($Board -eq '175'){$taskArgs+=@('--build-property','compiler.c.elf.extra_flags=-Wl,--wrap=xTaskCreatePinnedToCore')}
+if($Board -eq '175c'){$taskArgs+=@('--build-property','upload.maximum_size=3145728')}
+if($Board -in @('175','175c')){$taskArgs+=@('--build-property','compiler.c.elf.extra_flags=-Wl,--wrap=xTaskCreatePinnedToCore')}
 & $CliPath @taskArgs
 if($LASTEXITCODE -ne 0){throw "Arduino build failed ($LASTEXITCODE)"}
 $taskDest=Join-Path $taskRoot "dist/$Board/panel$PanelVariant"
 New-Item -ItemType Directory -Force $taskDest | Out-Null
-$taskLabel=if($Board -eq '175'){'1.75'}else{'1.85B'}
+$taskLabel=switch($Board){'175'{'1.75'} '175c'{'1.75C'} '185b'{'1.85B'}}
 $taskVersionSource=Join-Path $taskSketch 'src/core/FirmwareConfig.h'
+if($Board -eq '175c'){$taskVersionSource=Join-Path $taskSketch 'FirmwareConfig_175c.h'}
 if(!(Test-Path -LiteralPath $taskVersionSource)){$taskVersionSource=Join-Path $taskSketch 'MotoNav.ino'}
 $taskVersion=[regex]::Match([IO.File]::ReadAllText($taskVersionSource),'^#define FW_VERSION "v([^\"]+)"',[Text.RegularExpressions.RegexOptions]::Multiline).Groups[1].Value
 if(!$taskVersion){throw 'Cannot read firmware version'}
@@ -60,14 +72,24 @@ $taskFull=[byte[]]::new($taskLength)
 [IO.File]::WriteAllBytes((Join-Path $taskDest "${taskName}_app_0x10000.bin"),$taskApp)
 [IO.File]::WriteAllBytes((Join-Path $taskDest "${taskName}_full_0x0.bin"),$taskFull)
 # Integrity manifest consumed by the Mac flashing entry point; UTF-8 without BOM.
-if($Board -eq '175') {
+if($Board -in @('175','175c')) {
     $taskManifestFiles=@()
     foreach($taskSuffix in @('app_0x10000','full_0x0')) {
         $taskFileName="${taskName}_${taskSuffix}.bin"
         $taskFilePath=Join-Path $taskDest $taskFileName
         $taskManifestFiles+=@{file=$taskFileName;bytes=(Get-Item -LiteralPath $taskFilePath).Length;sha256=(Get-FileHash -LiteralPath $taskFilePath -Algorithm SHA256).Hash.ToLowerInvariant()}
     }
-    $taskManifest=@{firmware=$taskVersion;platform='universal';board='Waveshare ESP32-S3-Touch-AMOLED-1.75';esp32Core='3.3.10';flashSize='16MB';partition='app3M_fat9M_16MB';verifiedApplicationOffset='0x10000';deviceTested=$false;files=$taskManifestFiles}
+    $taskBoardName='Waveshare ESP32-S3-Touch-AMOLED-'+$taskLabel
+    $taskFlash=if($Board -eq '175c'){'32MB'}else{'16MB'}
+    $taskPartition=if($Board -eq '175c'){'175c-32mb-ota3m'}else{'app3M_fat9M_16MB'}
+    $taskManifest=@{firmware=$taskVersion;platform='universal';board=$taskBoardName;esp32Core='3.3.10';flashSize=$taskFlash;partition=$taskPartition;verifiedApplicationOffset='0x10000';deviceTested=$false;files=$taskManifestFiles}
+    if($Board -eq '175c') {
+        Copy-Item -LiteralPath (Join-Path $taskSketch 'partitions.csv') -Destination (Join-Path $taskDest 'partitions.csv') -Force
+        $taskManifest.lcdResetGpio=1; $taskManifest.touchResetGpio=2
+    }
     [IO.File]::WriteAllText((Join-Path $taskDest "${taskName}_manifest.json"),($taskManifest | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
 }
 Get-ChildItem -LiteralPath $taskDest -File | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize
+Get-ChildItem -LiteralPath $taskDest -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+    '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.Name
+} | Set-Content -LiteralPath (Join-Path $taskDest 'SHA256SUMS.txt') -Encoding utf8

@@ -1,6 +1,10 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
+#if defined(MOTONAV_BOARD_175C)
+#include "../../FirmwareConfig_175c.h"
+#else
 #define FW_VERSION "v7.12.10-phone.8"
+#endif
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

@@ -375,13 +375,7 @@ void handleText(const String &m) {
   if (m.startsWith("#m,")) { mapOn = m.substring(3).toInt() != 0; navDirty = true; return; }
   if (m.startsWith("#b,")) {
     int b = constrain(m.substring(3).toInt(), 5, 255);
-    if (flushDone) {                                    // v2.2 刷屏任务在用总线时先等它推完
-      xSemaphoreTake(flushDone, portMAX_DELAY);
-      panel->setBrightness(b);
-      xSemaphoreGive(flushDone);
-    } else {
-      panel->setBrightness(b);
-    }
+    setRequestedBrightness((uint8_t)b);
     return;
   }
 
