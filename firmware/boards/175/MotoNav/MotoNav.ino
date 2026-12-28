@@ -8,6 +8,7 @@
 #include "src/core/FunctionDeclarations.h"
 #include "src/connectivity/Bluetooth.h"
 #include "src/display/DisplayPipeline.h"
+#include "src/power/BoardBrightness.h"
 #include "src/graphics/VectorDrawing.h"
 #include "src/graphics/ProgressRings.h"
 #include "src/power/Battery.h"
@@ -50,6 +51,7 @@ void setup() {
   Serial.printf("Reset reason=%d, sleep wake=%d\n", (int)esp_reset_reason(),
                 (int)esp_sleep_get_wakeup_cause());
   Wire.begin(IIC_SDA, IIC_SCL);
+  boardBrightnessInit();
   touchInit();                                         // v5.2 触摸屏
   batInit();                                           // v6.8 电源芯片（电量）
 
@@ -67,7 +69,7 @@ void setup() {
     if (qspiMHz != 40 && qspiMHz != 60 && qspiMHz != 80) qspiMHz = 40;
   }
   if (!gfx->begin(qspiMHz * 1000000)) Serial.println("gfx->begin() failed!");
-  panel->setBrightness(200);
+  setRequestedBrightness(200);
 
   iconBuf = (uint16_t *)ps_malloc(ICON_BUF_W * ICON_BUF_H * 2);   // v1.8.1 图标缓存
   buildRingLut();                                                   // v1.8.3 抗锯齿圆环查找表
@@ -154,6 +156,7 @@ void setup() {
 
 // 主循环：接收消息、处理输入、调度页面、绘图和推屏。
 void loop() {
+  boardBrightnessTick();
   if(rasterBuildingCarryEpoch!=mediaConnectionEpoch) {
     rasterBuildingCarryOn=false;rasterBuildingCarryEpoch=mediaConnectionEpoch;
   }

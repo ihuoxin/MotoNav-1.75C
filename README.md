@@ -1,7 +1,15 @@
 # MotoNav
 
+## 本仓库的 1.75C 固件
+
+新增独立构建目标 **175c**，版本 **7.12.10-phone.8-175c.1**。按微雪官方 1.75C 接口配置：屏幕 RESET=GPIO1、触摸 RESET=GPIO2、32MB Flash、8MB OPI PSRAM。支持 BOOT 短按调暗/恢复。
+
+在仓库根目录运行 `./firmware/build.ps1 -Board 175c`，或 `python3 firmware/build.py --board 175c`。输出在 `firmware/dist/175c/panel0/`。GitHub Actions 的 **Build 1.75C firmware** 工作流提供构建产物。
+
+详见 [1.75C 构建与刷机](firmware/boards/175c/README.md) 和 [1.75/1.75C 硬件接口对比](docs/HARDWARE-175-VS-175C.md)。本版未做实机验证。下面保留的上游下载链接是普通 1.75 的历史文件，**不能当作 1.75C 固件使用**。
+
 手机配合 ESP32-S3 圆屏使用的导航工具。安卓分普通版和读秒版，按需选择；iPhone 使用独立 iOS App。
-适配微雪ESP32-S3 Touch-AMOLED-1.75C,增加BOOT按键按一下变暗，再按一下变亮的功能
+本仓库的 1.75C 适配以本页顶部独立构建目标说明为准。
 
 ## 下载与版本
 
@@ -15,7 +23,7 @@
 | 1.75 圆屏，Mac 烧录 | **7.12.10-phone.8** | [macOS 一键烧录 ZIP](https://github.com/zyn950929/MotoNav/releases/download/motonav-2026.11.01-r2/MotoNav-1.75-v7.12.10-phone.8-macOS-OneClick.zip) |
 | iPhone App | **0.16.2 Build16**，不带读秒 | [未签名 IPA](https://github.com/zyn950929/MotoNav/releases/download/motonav-2026.11.01-r2/MotoNav-0.16.2-build16-unsigned.ipa) · [iOS 说明](ios/README.md) |
 
-圆屏包**只适用微雪 ESP32-S3-Touch-AMOLED-1.75C**。1.85B 仍是 7.12.3-185B，不能刷这些镜像；M5Stack 也不能混刷。
+上表链接来自上游，属于普通 **1.75** 的历史发布；1.75C 请使用本仓库 `175c` 目标产物，不要混刷。1.85B 和 M5Stack 也不能混刷。
 
 ## 这次更新了什么
 

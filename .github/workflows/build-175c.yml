@@ -1,0 +1,42 @@
+name: Build 1.75C firmware
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, codex/175c-firmware]
+    paths:
+      - firmware/**
+      - .github/workflows/build-175c.yml
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check board selection, BOOT button and partition layout
+        run: |
+          set -euo pipefail
+          for board in original c; do
+            flags=''
+            if [ "$board" = c ]; then flags='-DMOTONAV_BOARD_175C=1'; fi
+            g++ -std=c++17 $flags firmware/tests/BoardPinTest.cpp -o /tmp/board-test
+            /tmp/board-test
+          done
+          g++ -std=c++17 firmware/tests/BrightnessButtonTest.cpp -o /tmp/button-test
+          /tmp/button-test
+          python3 firmware/tests/verify_175c.py
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core 3.3.10
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.10 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+      - name: Build 1.75C and verify packaged images
+        run: |
+          python3 firmware/build.py --board 175c --jobs 4
+          python3 firmware/tests/verify_175c.py --artifacts firmware/dist/175c/panel0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MotoNav-1.75C-7.12.10-phone.8-175c.1
+          path: firmware/dist/175c/panel0/
+          if-no-files-found: error

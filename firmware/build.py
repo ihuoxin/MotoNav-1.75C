@@ -5,51 +5,76 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parent
 FQBN = 'esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,CDCOnBoot=cdc'
+FQBN_175C = 'esp32:esp32:esp32s3:FlashSize=32M,PartitionScheme=custom,PSRAM=opi,CDCOnBoot=cdc'
 
 
-def package(output, dest, version):
+def package(output, dest, version, board='175'):
     app = (output / 'MotoNav.ino.bin').read_bytes()
     merged = (output / 'MotoNav.ino.merged.bin').read_bytes()
     if not app or app[0] != 0xE9 or merged[0x10000:0x10000 + len(app)] != app:
         raise ValueError('Invalid ESP32 image or unexpected application offset')
     dest.mkdir(parents=True, exist_ok=True)
-    label = f'MotoNav_universal_1.75_v{version}_panel0'
+    board_label = '1.75C' if board == '175c' else '1.75'
+    label = f'MotoNav_universal_{board_label}_v{version}_panel0'
     entries = []
     for suffix, data in [('app_0x10000', app), ('full_0x0', merged[:0x10000 + len(app)])]:
         name = f'{label}_{suffix}.bin'
         (dest / name).write_bytes(data)
         entries.append(dict(file=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
-    manifest = dict(firmware=version, platform="universal", board='Waveshare ESP32-S3-Touch-AMOLED-1.75',
-                    esp32Core='3.3.10', flashSize='16MB', partition='app3M_fat9M_16MB',
+    manifest = dict(firmware=version, platform="universal", board='Waveshare ESP32-S3-Touch-AMOLED-' + board_label,
+                    esp32Core='3.3.10', flashSize='32MB' if board == '175c' else '16MB',
+                    partition='175c-32mb-ota3m' if board == '175c' else 'app3M_fat9M_16MB',
                     verifiedApplicationOffset='0x10000', deviceTested=False, files=entries)
+    if board == '175c':
+        shutil.copy2(ROOT / 'boards/175c/partitions.csv', dest / 'partitions.csv')
+        manifest.update(lcdResetGpio=1, touchResetGpio=2)
     (dest / f'{label}_manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    checksums = [f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}'
+                 for p in sorted(dest.iterdir()) if p.is_file() and p.name != 'SHA256SUMS.txt']
+    (dest / 'SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n')
     return dest
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', default='arduino-cli')
+    parser.add_argument('--board', choices=['175', '175c'], default='175c')
+    parser.add_argument('--config-file')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     if not 1 <= args.jobs <= 32:
         parser.error('--jobs must be between 1 and 32')
     source = ROOT / 'boards/175/MotoNav'
-    version = re.search(r'^#define FW_VERSION "v([^\"]+)"', (source / 'src/core/FirmwareConfig.h').read_text(), re.MULTILINE).group(1)
-    build = ROOT / '.build' / 'universal' / '175'
+    version_source = source / ('FirmwareConfig_175c.h' if args.board == '175c' else 'src/core/FirmwareConfig.h')
+    version = re.search(r'^#define FW_VERSION "v([^\"]+)"', version_source.read_text(), re.MULTILINE).group(1)
+    build = ROOT / '.build' / args.board
     output = build / 'output'
     output.mkdir(parents=True, exist_ok=True)
-    prefix_map = '-ffile-prefix-map=' + str(Path.home()) + '=/builder'
-    subprocess.run([args.cli, 'compile', '--jobs', str(args.jobs), '--libraries', str(ROOT / 'libraries'),
-                    '--build-path', str(build / 'build'), '--fqbn', FQBN,
-                    '--build-property', 'compiler.c.extra_flags=' + prefix_map,
-                    '--build-property', 'compiler.cpp.extra_flags=' + prefix_map,
+    # Stage a separate sketch so custom partitions never leak into the 16MB target.
+    sketch = build / 'MotoNav'
+    shutil.copytree(source, sketch, dirs_exist_ok=True)
+    if args.board == '175c':
+        shutil.copy2(ROOT / 'boards/175c/partitions.csv', sketch / 'partitions.csv')
+    prefix_map = '-ffile-prefix-map=' + str(Path.home()).replace('\\', '/') + '=/builder'
+    flags = prefix_map + (' -DMOTONAV_BOARD_175C=1' if args.board == '175c' else '')
+    command = [args.cli]
+    if args.config_file:
+        command += ['--config-file', args.config_file]
+    command += ['compile', '--jobs', str(args.jobs), '--libraries', str(ROOT / 'libraries'),
+                    '--build-path', str(build / 'build'), '--fqbn', FQBN_175C if args.board == '175c' else FQBN,
+                    '--build-property', 'compiler.c.extra_flags=' + flags,
+                    '--build-property', 'compiler.cpp.extra_flags=' + flags,
                     '--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=xTaskCreatePinnedToCore',
-                    '--output-dir', str(output), str(source)], check=True)
-    print(package(output, ROOT / 'dist/175/panel0', version))
+                    '--output-dir', str(output), str(sketch)]
+    if args.board == '175c':
+        command += ['--build-property', 'upload.maximum_size=3145728']
+    subprocess.run(command, check=True)
+    print(package(output, ROOT / f'dist/{args.board}/panel0', version, args.board))
 
 
 if __name__ == '__main__':

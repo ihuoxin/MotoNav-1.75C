@@ -1,5 +1,9 @@
 #pragma once
 
+#if defined(MOTONAV_BOARD_175C)
+#include "pin_config_175c.h"
+#else
+
 #define XPOWERS_CHIP_AXP2101
 
 #define LCD_SDIO0 4
@@ -38,3 +42,4 @@ const int SDMMC_CLK = 2;
 const int SDMMC_CMD = 1;
 const int SDMMC_DATA = 3;
 const int SDMMC_CS = 41;
+#endif
